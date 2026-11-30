@@ -20,7 +20,9 @@ import { readLabRecords } from '../../components/firebase/generate-missing-codes
 import { guardarResumenLab, recalcularResumenLab, recalcularTodosLosResumenes } from '../../components/firebase/lab-summary.js';
 import { loadSnapshot } from '../../components/exportData/snapshot.js';
 import { firestore } from '../../firebaseConfig.js';
-import { collection, getDocs } from '../../demo/firestore.js';
+import { collection, getCountFromServer, getDocs, query, setDoc, where } from '../../demo/firestore.js';
+import { planTrash } from '../../components/firebase/trash.js';
+import { readItemsInactivos } from '../../components/firebase/read-item.js';
 import { incongruentesFromLabs, loadHomeData, searchRecords, statusesFromLabs } from '../../lib/home/load-home.js';
 import { _resetHomeCache, getHomeCache, patchLabInHomeCache, setHomeCache } from '../../lib/cache/home-cache.js';
 import { matchRecord } from '../../lib/inventory/stats.js';
@@ -196,9 +198,39 @@ verificar('«Recalcular resúmenes» no lee nada y solo escribe lo que cambió',
 const exp1 = await medir(() => loadSnapshot({ labIds: [LAB] }));
 fila('Descargar Excel de 1 laboratorio', exp1, exp1, 'sin cambios (fase 1)');
 const expT = await medir(() => loadSnapshot());
-fila('Descargar Excel de todos', expT, expT, 'sin cambios; ver propuesta B');
+fila('Descargar Excel de todos', expT, expT, 'sin cambios: hay que leer todas las unidades');
 
-// 10) Volver después de 10 min (caché vencida): solo laboratorios
+// 10) Papelera: calcular lo que se eliminaría (mismo resultado, consultas agrupadas de 30 en 30)
+async function planTrashAntes() { // algoritmo anterior de components/firebase/trash.js (conteos y fotos)
+  const items = await readItemsInactivos();
+  let unidades = 0; let reportes = 0;
+  for (const it of items) {
+    unidades += (await getCountFromServer(collection(firestore, 'items', it.id, 'unidades'))).data().count;
+    reportes += (await getCountFromServer(query(collection(firestore, 'reportes'), where('registroId', '==', it.id)))).data().count;
+  }
+  const ids = new Set(items.map((i) => i.id));
+  let imagenes = 0;
+  for (const nombre of new Set(items.map((d) => d.imgname).filter(Boolean))) {
+    const its = await getDocs(query(collection(firestore, 'items'), where('imgname', '==', nombre)));
+    const lbs = await getDocs(query(collection(firestore, 'laboratorios'), where('imgname', '==', nombre)));
+    if (!its.docs.some((d) => !ids.has(d.id)) && lbs.docs.length === 0) imagenes++;
+  }
+  return { items: items.length, unidades, reportes, imagenes };
+}
+// Una foto compartida con un registro activo y un reporte en la papelera, para que la comparación cubra esos casos.
+const enPapelera = await readItemsInactivos();
+await updateDoc(doc(firestore, 'items', 'it-1-1'), { imgname: enPapelera[0].imgname });
+await setDoc(doc(firestore, 'reportes', 'r-papelera'), { registroId: enPapelera[1].id, idLab: enPapelera[1].idLab, estadoReporte: 'abierto' });
+const papA = await medir(() => planTrashAntes());
+const papN = await medir(() => planTrash({ scope: 'articulos' }));
+fila('Calcular «Vaciar papelera»', papA, papN, `${papA.valor.items} registros en la papelera`);
+verificar('la papelera calcula exactamente lo mismo', () => {
+  const { items, unidades, reportes, imagenes } = papN.valor.totales;
+  assert.deepEqual({ items, unidades, reportes, imagenes }, papA.valor);
+  assert.ok(reportes >= 1 && imagenes < items);
+});
+
+// 11) Volver después de 10 min (caché vencida): solo laboratorios
 _resetHomeCache();
 const vencida = await medir(() => inicioAhora(true));
 fila('Volver tras 10 min (caché vencida)', antesAdmin, vencida);

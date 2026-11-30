@@ -26,7 +26,9 @@ export function ImageViewer({ open, src, alt, onClose }) {
 }
 
 // `enfoque` (opcional): zona de la foto que se ve aquí; el visor «Ver completa» siempre muestra la foto entera.
-export default function ZoomableImage({ src, alt = '', sx, imgStyle, fallback = null, enfoque = null }) {
+// `thumb` (opcional): miniatura que se muestra aquí en lugar de la foto completa (PLAN_OPTIMIZACION_FIREBASE.md §5.4);
+// la foto completa (`src`) solo se descarga al abrir «Ver completa». Las fotos viejas no tienen miniatura.
+export default function ZoomableImage({ src, thumb = '', alt = '', sx, imgStyle, fallback = null, enfoque = null }) {
   const [open, setOpen] = useState(false);
   if (!src) return fallback;
 
@@ -36,14 +38,14 @@ export default function ZoomableImage({ src, alt = '', sx, imgStyle, fallback = 
   return (
     <Box sx={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', ...sx }}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} alt={alt} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', ...estiloEnfoque(enfoque), ...imgStyle }} />
+      <img src={thumb || src} alt={alt} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', ...estiloEnfoque(enfoque), ...imgStyle }} />
       <IconButton
         component="span" role="button" aria-label="Ver imagen completa" title="Ver completa" size="small" onClick={openViewer}
         sx={{ position: 'absolute', right: 6, bottom: 6, color: '#fff', bgcolor: 'rgba(0,0,0,.5)', '&:hover': { bgcolor: 'rgba(0,0,0,.7)' } }}
       >
         <ZoomOutMapIcon fontSize="small" />
       </IconButton>
-      <ImageViewer open={open} src={src} alt={alt} onClose={() => setOpen(false)} />
+      {open && <ImageViewer open={open} src={src} alt={alt} onClose={() => setOpen(false)} />}
     </Box>
   );
 }

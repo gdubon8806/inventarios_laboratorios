@@ -14,6 +14,7 @@ import { useState } from 'react';
 import FormStyles from '../styles/Form.module.css'
 import createLab from './firebase/create-lab';
 import { uploadImage } from './firebase/uploadImages';
+import { emptyLabSummary } from '../lib/inventory/lab-summary';
 
 
 const style = {
@@ -76,7 +77,7 @@ function AddLabForm({ close, setLaboratories }) {
                             setImgURL(res[1]);
                             setImgName(res[2]);
                             toast("¡Se ha insertado la imagen en base de datos exitosamente!")
-                            const result = await createLab(name, description, res[1], res[2], ubicacion, imgEnfoque);
+                            const result = await createLab(name, description, res[1], res[2], ubicacion, imgEnfoque, res[3] ?? null);
                             if (result === false) {
                                 toast.error("¡Vaya! Ocurrió un error al insertar el laboratorio.");
                                 return;
@@ -84,7 +85,7 @@ function AddLabForm({ close, setLaboratories }) {
 
                             toast("¡Se ha insertado el nuevo laboratorio exitosamente en base de datos!");
 
-                            setLaboratories(prevLabs => [...prevLabs, { id: result, name, description, ubicacion: ubicacion.trim(), activo: true, imgurl: res[1], imgname: res[2], imgEnfoque }]);
+                            setLaboratories(prevLabs => [...prevLabs, { id: result, name, description, ubicacion: ubicacion.trim(), activo: true, imgurl: res[1], imgname: res[2], imgEnfoque, imgThumbUrl: res[3] ?? null, resumen: emptyLabSummary() }]);
 
                             setName('');
                             setDescription('');
@@ -103,7 +104,7 @@ function AddLabForm({ close, setLaboratories }) {
                     toast.error("¡Vaya! Ocurrió un error al insertar el laboratorio.");
                 } else {
                     toast("Se ha insertado el nuevo laboratorio exitosamente.");
-                    setLaboratories(prevLabs => [...prevLabs, { id: result, name, description, ubicacion: ubicacion.trim(), activo: true, imgurl: imgURL, imgname: imgName }]);
+                    setLaboratories(prevLabs => [...prevLabs, { id: result, name, description, ubicacion: ubicacion.trim(), activo: true, imgurl: imgURL, imgname: imgName, resumen: emptyLabSummary() }]);
 
                     setName('');
                     setDescription('');

@@ -1,104 +1,172 @@
 # Plan de optimización de Firebase (lecturas y descargas)
 
-Fecha: 2026-11-28 · Rama: `fix/compresion-imagenes`
+Actualizado: 2026-11-29 · Fase 1 en producción (PR #7) · Fase 2: **implementada** (rama `feat/optimizacion-fase2`)
+
+> Para quien continúe (persona o agente de IA): lee todo el documento. La sección 5 describe cómo quedó la fase 2
+> (archivos y funciones), la sección 7 lo que queda pendiente y la sección 9 las reglas para quien implemente.
+
+---
 
 ## 1. Problema
 
-Después de publicar las versiones v2 (PR #5, 24/11) y de mejoras (PR #6, 28/11), Firebase empezó a cobrar.
-El plan gratuito (Spark/Blaze sin pasar del gratis) incluye por día **50 000 lecturas de Firestore**, 20 000
-escrituras y **1 GB de descarga de Storage**. Se pasó del límite.
+Desde el despliegue de la v2 de códigos (PR #5, 24/11) las lecturas de Firestore pasaron de casi 0 a
+**~500 000 en unas horas** y Firebase empezó a cobrar. El límite gratuito diario es **50 000 lecturas**,
+20 000 escrituras y 1 GB de descarga de Storage.
 
-> Confirmar en la consola: **Firebase → Uso y facturación** y **Firestore → Uso**. Ver si el gasto es de
-> *lecturas de Firestore* o de *descargas de Storage* y desde qué día subió.
+No hay bucles: ningún efecto de React vuelve a leer solo (revisado en todas las páginas y componentes).
+El gasto sale del **uso normal multiplicado por lo caro de cada acción**.
 
-## 2. Causas encontradas en el código
+## 2. Por qué antes era casi 0
 
-Tamaño aproximado de la base (según el Excel del 26/11): ~1 600 registros y ~2 600+ unidades.
+Antes de la v2, la pantalla principal solo leía la colección `laboratorios` (~20 documentos).
+La v2 agregó estados de códigos por laboratorio y búsqueda global por nombre, y para eso la pantalla
+principal empezó a leer **toda** la colección `items` en cada visita. La fase 2 vuelve a ese costo (~20 lecturas)
+sin perder los conteos ni la búsqueda.
 
-| # | Dónde | Qué hacía | Lecturas aprox. |
-|---|---|---|---|
-| 1 | Pantalla principal (`pages/index.js` → `readAllActiveItems`) | Leía **toda** la colección `items` cada vez que alguien abría o volvía a la pantalla principal (admin o invitado), para los estados de cada laboratorio y la búsqueda por nombre. | **~1 600 por visita**. 10 personas × 20 visitas/día ≈ 320 000/día |
-| 2 | Exportar Excel (`loadSnapshot`) | Leía **todos** los registros y **todas** las unidades (una consulta por registro), aunque se exportara un solo laboratorio. | **~4 200+ por exportación** |
-| 3 | Importar Excel (`pages/importar.js`) | Leía la base completa al validar y otra vez al aplicar (2 veces por archivo; se repite cada vez que se sube un archivo corregido). | **~8 400+ por importación** |
-| 4 | Subir imágenes (`uploader.tsx`) | Con el cambio de «enfoque» las fotos se subían **originales** (3–8 MB de celular) en vez de comprimidas. Cada tarjeta descarga la foto completa. | Descarga de Storage (GB) |
+## 3. Tabla de eficiencia (medida)
 
-## 3. Lo que corrige esta rama (`fix/compresion-imagenes`)
+Medido con `npm run medir-lecturas` (sección 8) sobre datos del tamaño de producción: **20 laboratorios, 1 600
+registros, 2 639 unidades**. Lecturas como las factura Firestore: 1 por documento devuelto y mínimo 1 por consulta.
+«Antes» = fase 1 (lo que está en producción desde el 29/11). Los mismos números se repitieron en Chrome con la app real.
 
-### 3.1 Compresión de imágenes (causa 4)
-- Vuelve la compresión que tenía la app: `compressorjs`, JPEG calidad 0.8, lado mayor ≤ 1200 px
-  (unos cientos de KB). Se aplica al elegir la foto, antes del enfoque. El enfoque no cambia.
-- Archivo: `components/uploader/uploader.tsx`.
-- **Pendiente manual:** las fotos subidas entre el 28/11 y este arreglo siguen pesadas. Volver a subirlas
-  desde «Editar».
+**Niveles:** 🟢 A ≤ 50 lecturas · 🟡 B 51–500 · 🟠 C 501–2 000 · 🔴 D > 2 000.
 
-### 3.2 Caché de la pantalla principal (causa 1)
-- `lib/cache/home-cache.js`: guarda en memoria lo leído (laboratorios, registros activos, incongruentes)
-  durante **10 minutos** mientras la pestaña está abierta.
-- Al **volver** a la pantalla principal no se relee todo:
-  - Si se entró al inventario de un laboratorio, **solo se relee ese laboratorio** (~50–150 lecturas).
-  - La papelera (`/bajas`) y una importación aplicada invalidan todo: la próxima visita relee completo.
-  - Recargar la página (F5) o abrir la app de nuevo también lee completo.
-- Ahorro: las visitas repetidas pasan de ~1 600 lecturas a 0 (o solo el laboratorio tocado).
-- **Limitación:** abrir la app desde cero sigue leyendo ~1 600. Ver fase 2 (punto 4.1).
+| Acción | Antes (fase 1) | Ahora (fase 2) | Ahorro | Nivel antes → ahora |
+|---|---:|---:|---:|:---:|
+| Abrir la app (admin) | 1 684 | **20** | 99 % | 🟠 C → 🟢 A |
+| Abrir la app (invitado) | 1 620 | **20** | 99 % | 🟠 C → 🟢 A |
+| Volver a la pantalla principal (admin) | 144 | **0** | 100 % | 🟡 B → 🟢 A |
+| Volver a la pantalla principal (invitado) | 80 | **0** | 100 % | 🟡 B → 🟢 A |
+| Volver tras 10 min (caché vencida) | 1 684 | **20** | 99 % | 🟠 C → 🟢 A |
+| Buscar por nombre en la pantalla principal | 0 (cargado al abrir) | **0** | — | 🟢 A |
+| Entrar a un laboratorio | 82 | 82 | 0 % | 🟡 B |
+| Guardar un cambio en un registro | 82 | 82 (+1 escritura) | 0 % | 🟡 B (ver 7.1) |
+| Actualizar tarjeta tras generar códigos o imprimir | 144 | **80** | 44 % | 🟡 B |
+| Calcular «Vaciar papelera» (92 en la papelera) | 461 | **285** | 38 % | 🟡 B |
+| Abrir `/diagnostico` | 3 220 | **1 620** | 50 % | 🔴 D → 🟠 C |
+| Descargar Excel de 1 laboratorio | 247 | 247 | 0 % | 🟡 B |
+| Descargar Excel de todos | 4 311 | 4 311 | 0 % | 🔴 D (inevitable, ver 7.3) |
+| 1.ª apertura del admin tras desplegar (una sola vez) | 1 684 | 1 620 (+20 escrituras) | — | crea los resúmenes |
 
-### 3.3 Exportar e importar solo lo necesario (causas 2 y 3)
-- `loadSnapshot({ labIds })` lee solo los registros y unidades de los laboratorios indicados.
-- Exportar un laboratorio (botón dentro del laboratorio o selector de `/importar`): solo ese laboratorio.
-- Importar: solo los laboratorios que trae el archivo (hoja `_meta`), en la validación y al aplicar.
-  El respaldo automático usa esa misma lectura (no lee de nuevo).
-- «Descargar todos» sigue leyendo todo (es lo esperado).
-- Ahorro: exportar/importar un laboratorio pasa de ~4 200 a ~100–400 lecturas.
+**Sesión típica** (abrir la app, entrar a 3 laboratorios y volver cada vez):
 
-### 3.4 Verificación
-- `npm test`: 140 pruebas (5 nuevas de la caché).
-- `next build` compila.
-- **No probado en navegador ni contra Firebase real.** Probar en la vista previa de Vercel:
-  1. Abrir la pantalla principal, entrar a un laboratorio, volver: debe cargar al instante.
-  2. Editar un registro en un laboratorio y volver: el conteo de ese laboratorio se actualiza.
-  3. Subir una foto: debe subir rápido y pesar unos cientos de KB (ver en Storage).
-  4. Exportar un laboratorio e importarlo sin cambios: «Sin cambios», 0 errores.
+| | Lecturas | Ahorro |
+|---|---:|---:|
+| Antes de la fase 1 (estimado) | ~6 700 | — |
+| Fase 1 (admin) | 2 362 | ~65 % |
+| **Fase 2 (admin o invitado)** | **266** | **~96 % vs. antes de la fase 1** |
 
-## 4. Fase 2 (siguiente, si el gasto sigue alto)
+**300 aperturas de la app** (p. ej. 30 personas × 10 visitas): antes ~500 000 lecturas → ahora **~6 000**, muy
+por debajo del límite gratuito de 50 000 diarias.
 
-### 4.1 Documento de resumen para la pantalla principal (mayor ahorro restante)
-- Guardar en un documento `resumenes/laboratorios` los conteos por laboratorio
-  (`total`, `sinCodigo`, `pendienteImprimir`, `impreso`, `incongruentes`, `porValidar`).
-- La pantalla principal lee **1 documento** en vez de ~1 600.
-- La búsqueda por nombre de toda la app carga los registros **solo cuando alguien escribe** en el buscador.
-- Mantener el resumen: recalcular el laboratorio afectado después de cada cambio (ya existe
-  `computeLabCodeStatus`), o con una Cloud Function (requiere plan Blaze).
-- Requiere: regla de Firestore para `resumenes` (lectura con sesión, escritura admin).
+**Fotos (Storage):** una foto de cámara de 11,4 MB se guarda en ~350 KB (fase 1) y su miniatura en ~10–60 KB.
+Las tarjetas descargan solo la miniatura (~85–95 % menos descarga por laboratorio visitado). Las fotos viejas no
+tienen miniatura hasta que se recompriman (sección 6, paso 2).
 
-### 4.2 Caché persistente en el navegador
-- Guardar la caché de la pantalla principal en `localStorage` (versión reducida de cada registro), para que
-  abrir la app de nuevo en el mismo dispositivo no lea todo. Alternativa: caché persistente de Firestore
-  (`persistentLocalCache`) con lecturas desde caché cuando sea posible.
+## 4. Fase 1 — HECHO (PR #7, en producción desde el 29/11)
 
-### 4.3 Miniaturas de imágenes
-- Subir además una miniatura (~400 px, ~30–60 KB) para tarjetas y listas; la imagen de 1200 px solo para
-  «Ver completa» y el detalle. Reduce la descarga de Storage varias veces más.
-- Opción sin código: extensión de Firebase **Resize Images** (requiere Blaze).
-- Agregar `Cache-Control` largo a las imágenes subidas (`uploadBytes(..., { cacheControl: 'public,max-age=31536000' })`)
-  para que el navegador no las descargue de nuevo.
+1. **Compresión de imágenes** (`components/uploader/uploader.tsx`): `compressorjs`, JPEG 0.8, lado mayor ≤ 1200 px.
+2. **Caché de la pantalla principal** (`lib/cache/home-cache.js`): en memoria, 10 min, por pestaña.
+3. **Exportar/importar por laboratorio**: `loadSnapshot({ labIds })` en `components/exportData/snapshot.js`.
 
-### 4.4 Seguridad y abuso
-- La contraseña del invitado es pública (va en `NEXT_PUBLIC_GUEST_PASSWORD`). Cualquiera puede entrar y
-  generar lecturas. Cambiarla en Firebase y en Vercel (sigue pendiente) y activar **App Check**
-  (reCAPTCHA v3) para que solo la app pueda leer Firestore/Storage.
-- Revisar que el invitado sea de solo lectura en `firestore.rules` (publicarlas solo después de probarlas en el emulador).
+## 5. Fase 2 — HECHO (rama `feat/optimizacion-fase2`)
 
-## 5. Controles de costo (hacer ya, sin código)
-1. **Alerta de presupuesto**: Google Cloud → Facturación → Presupuestos y alertas (p. ej. US$5, avisos al 50/90/100 %).
-2. Revisar el uso diario en **Firestore → Uso** los días siguientes al despliegue de esta rama.
-3. Evitar exportar/importar «todos» seguido: usar el selector de laboratorios.
-4. No usar «Descargar todos» para revisar un solo laboratorio.
+### 5.1 Resumen de cada laboratorio en su propio documento
 
-## 6. Resumen de impacto esperado
+`laboratorios/{id}.resumen` = `{ version, total, sinCodigo, pendienteImprimir, impreso, incongruentes, porValidar,
+requiereValidacion, indice, indiceCompleto, actualizado }`.
 
-| Acción | Antes | Con esta rama | Con fase 2 |
-|---|---|---|---|
-| Abrir la app (pantalla principal) | ~1 600 | ~1 600 | ~1–30 |
-| Volver a la pantalla principal | ~1 600 | 0 – ~150 | 0 |
-| Exportar 1 laboratorio | ~4 200 | ~100–400 | igual |
-| Importar 1 laboratorio | ~8 400 | ~200–800 | igual |
-| Subir/ver una foto nueva | 3–8 MB | ~200–400 KB | ~30–60 KB en tarjetas |
+- **Sin colección ni reglas nuevas**: las reglas actuales ya permiten al admin actualizar `laboratorios`.
+- **Índice de búsqueda dentro del resumen** (cambio respecto a la guía original): `indice` guarda, por registro activo,
+  `id` + los campos de `SEARCH_FIELDS` (recortados a 500 caracteres). Buscar por nombre cuesta **0 lecturas** y
+  encuentra exactamente lo mismo que antes (verificado). Si el índice de un laboratorio pasara de 600 KB no se guarda
+  (`indiceCompleto: false`) y la búsqueda lee los registros **solo al buscar** (≥ 2 letras, una vez por pestaña).
+- **Código:** lógica pura en `lib/inventory/lab-summary.js` y `lib/codes/status.js`; escritura en
+  `components/firebase/lab-summary.js` (`guardarResumenLab`, `recalcularResumenLab`, `recalcularTodosLosResumenes`);
+  carga de la pantalla principal en `lib/home/load-home.js`.
+- **Pantalla principal** (`pages/index.js`): solo `readLab()`. Respaldo si algún laboratorio no tiene resumen: lee
+  `items` una vez; si es admin guarda los resúmenes (pasa una sola vez, en la 1.ª apertura tras desplegar), si es
+  invitado los calcula en memoria sin escribir.
+- **Cómo se mantiene al día** (cambio respecto a la guía: sin lecturas extra):
+  - `pages/inventory.js`: al cargar o refrescar, el admin calcula el resumen con los registros **que ya leyó** y lo
+    escribe **solo si cambió** (1 escritura). Así también se **corrige solo** si quedó desactualizado por cualquier
+    camino. Al salir, deja el resumen y los registros en la caché de la pantalla principal: volver no lee nada.
+  - `pages/index.js` `reloadLabStatus` (generar códigos, marcar impresas): relee ese laboratorio y guarda su resumen.
+  - `pages/importar.js`: recalcula los laboratorios del archivo. `pages/bajas.js`: al restaurar un registro o un laboratorio.
+  - `create-lab.js` / `addLabCard.js`: el laboratorio nace con resumen vacío.
+  - `/diagnostico`: botón **«Recalcular resúmenes»** (usa lo que ya leyó: 0 lecturas, escribe solo lo que cambió).
+
+### 5.2 Caché persistente — no hizo falta
+
+Con 5.1 abrir la app cuesta 20 lecturas; no se implementó `localStorage`.
+
+### 5.3 App Check y usuario invitado
+
+- `firebaseConfig.js` inicia App Check con reCAPTCHA v3 **solo si existe** `NEXT_PUBLIC_RECAPTCHA_SITE_KEY`.
+  Sin la clave todo funciona igual. Activarlo es manual (sección 6, paso 4).
+- La contraseña del invitado sigue siendo pública (`NEXT_PUBLIC_GUEST_PASSWORD`): cambiarla solo expulsa a quien ya la
+  tiene. La protección real contra abuso es App Check.
+
+### 5.4 Imágenes: miniaturas y caché del navegador
+
+- `components/firebase/uploadImages.js`: sube la foto con `Cache-Control: public,max-age=31536000,immutable` y una
+  miniatura (~400 px) en `images/miniatura_<nombre>` (misma carpeta: la cubren las reglas actuales de Storage).
+  Devuelve `[1, url, nombre, urlMiniatura]`; los formularios guardan `imgThumbUrl`.
+- `ZoomableImage` (prop `thumb`): tarjetas de registros y laboratorios y panel lateral muestran la miniatura; la foto
+  completa solo en el detalle y en «Ver completa». Sin miniatura se muestra la foto completa (fotos viejas).
+- Borrar o reemplazar una foto borra también su miniatura (`delete-blob.js`, `delete-item.js`, `delete-lab.js`).
+
+### 5.5 `/diagnostico` más barato
+
+Calcula «visibles» con la misma lectura de `items` (mismo filtro que `readItem`): ~3 200 → ~1 600 lecturas.
+
+### 5.6 Papelera (adicional)
+
+`components/firebase/trash.js` `planTrash`: reportes y fotos compartidas se consultan de 30 en 30 (`in`) en vez de
+una consulta por registro. Mismo resultado exacto (verificado); 461 → 285 lecturas con 92 registros en la papelera.
+
+## 6. Pasos manuales después de desplegar (en orden)
+
+1. **Abrir la app como admin una vez** (crea los 20 resúmenes: ~1 600 lecturas, una sola vez). Revisar que los conteos
+   de las tarjetas sean los de siempre; si algo no cuadra, `/diagnostico` → «Recalcular resúmenes».
+2. **Fotos pesadas** (subidas sin compresión desde el 28/11): en vez de volver a subirlas a mano,
+   `node scripts/recomprimir-fotos.js --desde=2026-11-28` (solo lista) y, si la lista está bien,
+   `npm install --no-save sharp` y el mismo comando con `--apply`. Requiere `GOOGLE_APPLICATION_CREDENTIALS` y
+   `--bucket=<proyecto>.appspot.com`. Respalda los originales en `backups/`, conserva el token (las URLs no cambian)
+   y crea las miniaturas. Sin `--desde` revisa todas las fotos > 1 MB.
+3. **Contraseña del invitado:** cambiarla en Firebase Authentication y en Vercel (`NEXT_PUBLIC_GUEST_PASSWORD`) + Redeploy.
+4. **App Check:** Firebase → App Check → registrar la app web con reCAPTCHA v3 → poner la clave del sitio en Vercel
+   (`NEXT_PUBLIC_RECAPTCHA_SITE_KEY`) + Redeploy → dejarlo en *monitorear* unos días → cuando las métricas muestren
+   solo tráfico verificado, **aplicar** en Firestore y Storage.
+5. **Controles de costo:** alerta de presupuesto en Google Cloud → Facturación → Presupuestos y alertas (p. ej. US$5,
+   avisos al 50/90/100 %; avisa, no corta) y revisar **Firestore → Uso** y **Storage → Uso** los próximos días.
+
+## 7. Pendiente / decisiones
+
+1. **Refrescar solo lo editado** (no implementado; propuesto y no elegido por ahora): cada guardado en un registro
+   relee todo el laboratorio (~82 lecturas). Releer solo el registro editado bajaría a ~2. Toca `ItemDetail`,
+   `RecordCard`, `optionsItemCard` e `ItemComment`. Conviene si el admin hace muchas ediciones seguidas.
+2. **Miniaturas de fotos viejas:** las crea el script del paso 6.2.
+3. **Excel de todos con `collectionGroup`: descartado.** Se midió: de 4 311 lecturas, 2 639 son unidades que hay que leer
+   igual; el cambio ahorraría ~52 lecturas y pediría una regla nueva. Lo que sí ayuda: usar el selector de laboratorios.
+4. Mientras tanto: no abrir `/diagnostico` sin necesidad y evitar navegar datos en la consola de Firebase (también cuenta).
+
+## 8. Cómo medir y probar
+
+- `npm test`: pruebas unitarias (incluye resumen, carga de la pantalla principal, caché, miniaturas y el script de fotos).
+- `npm run medir-lecturas`: corre los módulos reales contra la base demo (memoria) con datos del tamaño de producción,
+  compara antes/después y **verifica** que conteos, avisos, búsqueda y papelera den lo mismo. No toca Firebase.
+- `npm run dev:demo`: la app con la base demo. En la consola del navegador, `window.__lecturas()` muestra lecturas y
+  escrituras desde que cargó la página (`window.__lecturas.reset()` para empezar de 0).
+- Para probar con ~1 600 registros en el navegador: `node --no-warnings --import ./scripts/medir-lecturas/register.mjs
+  scripts/medir-lecturas/exportar-datos-demo.mjs datos.json` y guardar el contenido en `localStorage`
+  (`inventarios-demo-db-v3`).
+
+## 9. Reglas para quien implemente
+
+- Trabajar en una rama nueva desde `main`; no hacer `--force`, squash ni cambiar autores de commits.
+- No publicar `firestore.rules` ni correr `scripts/migrate-v3.js --apply` / `scripts/recomprimir-fotos.js --apply` sin
+  confirmación del dueño. (La fase 2 no necesita reglas nuevas.)
+- No escribir contraseñas, llaves ni valores de variables de entorno en el repositorio.
+- Si cambia la forma del resumen, subir `RESUMEN_VERSION` (`lib/inventory/lab-summary.js`): se recalculan solos.
+- Antes de fusionar: `npm test`, `npm run medir-lecturas`, `next build` y probar en la vista previa de Vercel.

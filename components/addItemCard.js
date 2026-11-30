@@ -104,6 +104,7 @@ function AddItemForm({ idLab, close, onCreated }) {
         try {
             let imgurl = imgURL;
             let imgname = imgName;
+            let imgThumbUrl = null;
             if (imgFile != null) {
                 const res = await uploadImage(imgFile);
                 if (res[0] !== 1) {
@@ -112,6 +113,7 @@ function AddItemForm({ idLab, close, onCreated }) {
                 }
                 imgurl = res[1];
                 imgname = res[2];
+                imgThumbUrl = res[3] ?? null; // miniatura para las tarjetas (§5.4)
             }
             const data = {
                 equipo: equipo.trim(),
@@ -124,6 +126,7 @@ function AddItemForm({ idLab, close, onCreated }) {
                 imgurl,
                 imgname,
                 imgEnfoque: imgurl ? imgEnfoque : null,
+                imgThumbUrl: imgurl ? imgThumbUrl : null,
                 observaciones,
                 idLab,
                 tieneVencimiento,

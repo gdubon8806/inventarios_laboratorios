@@ -19,14 +19,15 @@ import AddItemCard from '../components/addItemCard';
 import StatsBox from '../components/StatsBox';
 import RecordCard from '../components/RecordCard';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import readItem from '../components/firebase/read-item';
 import readLabById from '../components/firebase/read-lab-with-id';
 import { readReportsByLab } from '../components/firebase/read-reports';
+import { guardarResumenLab } from '../components/firebase/lab-summary';
 import exportToXLSX from '../components/exportData/export';
 import { normalizeText } from '../lib/codes/normalize';
 import { filterRecords, groupOpenReports } from '../lib/inventory/stats';
-import { markLabDirty } from '../lib/cache/home-cache';
+import { patchLabInHomeCache } from '../lib/cache/home-cache';
 
 export default function Index() {
     const router = useRouter();
@@ -55,6 +56,8 @@ export function InventoryPage({ role, user }) {
     const unitParam = searchpParams.get("unit");
     const idLab = id;
     const isAdmin = role === 'admin';
+    // Lo último leído de este laboratorio: al salir se deja en la caché de la pantalla principal (sin releer).
+    const ultimo = useRef({ labId: null, resumen: null, records: null });
 
     const fetchItems = async () => {
         // useSearchParams puede devolver null en el primer render: no consultar sin id
@@ -70,6 +73,16 @@ export function InventoryPage({ role, user }) {
             setLab(labData);
             setReports(reps);
             setLoading(false);
+            // Resumen del laboratorio para la pantalla principal (§5.1): se calcula con los registros recién leídos
+            // (0 lecturas extra) y solo se escribe si cambió. Así también se corrige solo si quedó desactualizado.
+            ultimo.current = { labId: idLab, resumen: null, records: res };
+            if (isAdmin && labData) {
+                const resumen = await guardarResumenLab(idLab, res, labData.resumen);
+                if (resumen) {
+                    ultimo.current = { labId: idLab, resumen, records: res };
+                    setLab((l) => (l && l.id === idLab ? { ...l, resumen } : l));
+                }
+            }
         } catch (error) {
             console.error(error.message);
             setLoading(false);
@@ -83,8 +96,11 @@ export function InventoryPage({ role, user }) {
 
     useEffect(() => {
         fetchItems();
-        // Al salir del laboratorio, la pantalla principal relee solo este laboratorio (no todos).
-        return () => markLabDirty(id);
+        // Al salir del laboratorio, la pantalla principal recibe su resumen y registros nuevos: no relee nada.
+        return () => {
+            const u = ultimo.current;
+            if (u.labId === id) patchLabInHomeCache(id, { resumen: u.resumen, records: u.records });
+        };
     }, [id]);
 
     const handleRefresh = () => {

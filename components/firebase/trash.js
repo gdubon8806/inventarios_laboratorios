@@ -32,6 +32,20 @@ async function conteo(q) {
   return snap.data().count;
 }
 
+// Firestore admite hasta 30 valores en un filtro `in`: se agrupan las consultas de 30 en 30 (menos lecturas).
+const MAX_IN = 30;
+function grupos(lista, n = MAX_IN) {
+  const out = [];
+  for (let i = 0; i < lista.length; i += n) out.push(lista.slice(i, i + n));
+  return out;
+}
+
+// Documentos de `coleccion` cuyo `campo` es alguno de `valores` (una consulta por cada 30 valores).
+async function docsConValores(coleccion, campo, valores) {
+  const snaps = await enLotes(grupos(valores), (g) => getDocs(query(collection(firestore, coleccion), where(campo, 'in', g))));
+  return snaps.flatMap((s) => s.docs);
+}
+
 // Ejecuta tareas asíncronas con concurrencia limitada.
 async function enLotes(lista, tarea, tamano = 8) {
   const resultados = [];
@@ -54,16 +68,12 @@ export async function planTrash({ scope = 'todo', olderThanDays = 0 } = {}) {
 
   const idsItems = new Set(items.map((i) => i.id));
 
-  // Unidades y reportes por ítem
-  const detalle = await enLotes(items, async (it) => {
-    const [unidades, reportes] = await Promise.all([
-      conteo(collection(firestore, 'items', it.id, 'unidades')),
-      conteo(query(collection(firestore, 'reportes'), where('registroId', '==', it.id))),
-    ]);
-    return { id: it.id, unidades, reportes };
-  });
-  const unidades = detalle.reduce((s, d) => s + d.unidades, 0);
-  const reportes = detalle.reduce((s, d) => s + d.reportes, 0);
+  // Unidades: un conteo por ítem (son subcolecciones; contarlas juntas pediría una regla de collection group).
+  const porItem = await enLotes(items, (it) => conteo(collection(firestore, 'items', it.id, 'unidades')));
+  const unidades = porItem.reduce((s, n) => s + n, 0);
+  // Reportes: un conteo por cada 30 ítems (antes uno por ítem).
+  const porGrupo = await enLotes(grupos(items.map((i) => i.id)), (g) => conteo(query(collection(firestore, 'reportes'), where('registroId', 'in', g))));
+  const reportes = porGrupo.reduce((s, n) => s + n, 0);
 
   // Laboratorios: solo se eliminan si no les queda ningún ítem fuera de la selección
   const labs = [];
@@ -76,17 +86,18 @@ export async function planTrash({ scope = 'todo', olderThanDays = 0 } = {}) {
   }
   const idsLabs = new Set(labs.map((l) => l.id));
 
-  // Imágenes que realmente se borrarían: nombres usados solo por documentos de la selección
-  const nombres = new Set([...items, ...labs].map((d) => d.imgname).filter(Boolean));
-  let imagenes = 0;
-  for (const nombre of nombres) {
-    const [its, lbs] = await Promise.all([
-      getDocs(query(collection(firestore, 'items'), where('imgname', '==', nombre))),
-      getDocs(query(collection(firestore, 'laboratorios'), where('imgname', '==', nombre))),
-    ]);
-    const usadaFuera = its.docs.some((d) => !idsItems.has(d.id)) || lbs.docs.some((d) => !idsLabs.has(d.id));
-    if (!usadaFuera) imagenes++;
-  }
+  // Imágenes que realmente se borrarían: nombres usados solo por documentos de la selección.
+  // Se buscan de 30 en 30 (antes 2 consultas por cada nombre).
+  const nombres = [...new Set([...items, ...labs].map((d) => d.imgname).filter(Boolean))];
+  const [its, lbs] = await Promise.all([
+    docsConValores('items', 'imgname', nombres),
+    docsConValores('laboratorios', 'imgname', nombres),
+  ]);
+  const usadasFuera = new Set([
+    ...its.filter((d) => !idsItems.has(d.id)).map((d) => d.data().imgname),
+    ...lbs.filter((d) => !idsLabs.has(d.id)).map((d) => d.data().imgname),
+  ]);
+  const imagenes = nombres.filter((n) => !usadasFuera.has(n)).length;
 
   return {
     scope,

@@ -5,7 +5,8 @@
 //   - registros con `idLab` vacío o con otro tipo de dato (texto con espacios, número, etc.)
 //   - registros dados de baja o de laboratorios dados de baja
 //   - diferencias entre lo que ve la pantalla del laboratorio (consulta por idLab) y el conteo real
-// No escribe nada en la base.
+// Solo lee. Lo único que escribe es el botón «Recalcular resúmenes» (PLAN_OPTIMIZACION_FIREBASE.md §5.1), que reutiliza
+// los registros ya leídos aquí: 0 lecturas extra y 1 escritura por laboratorio cuyo resumen cambió.
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
@@ -24,7 +25,8 @@ import Typography from '@mui/material/Typography';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { firestore } from '../firebaseConfig';
 import useRole from '../hooks/useRole';
-import readItem from '../components/firebase/read-item';
+import { recalcularTodosLosResumenes } from '../components/firebase/lab-summary';
+import { invalidateHomeCache } from '../lib/cache/home-cache';
 import LoadingScreen from '../components/ui/LoadingScreen';
 
 async function analizar() {
@@ -56,15 +58,18 @@ async function analizar() {
     if (it.activo === false) s.bajas += 1; else s.activos += 1;
   }
 
-  // Lo que realmente muestra la pantalla de cada laboratorio (misma consulta que pages/inventory.js)
+  // Lo que muestra la pantalla de cada laboratorio: mismo filtro que readItem (idLab === lab.id y activo !== false),
+  // calculado con la lectura de arriba (antes se volvía a leer cada laboratorio: ~el doble de lecturas).
+  const visiblesPorLab = {};
+  for (const it of items) if (typeof it.idLab === 'string' && it.activo !== false) visiblesPorLab[it.idLab] = (visiblesPorLab[it.idLab] || 0) + 1;
   const filas = [];
   for (const lab of labs) {
-    const visibles = (await readItem(lab.id)).length;
+    const visibles = visiblesPorLab[lab.id] || 0;
     const s = porLab[lab.id] || { total: 0, activos: 0, bajas: 0 };
     filas.push({ lab, ...s, visibles });
   }
   filas.sort((a, b) => String(a.lab.name).localeCompare(String(b.lab.name)));
-  return { filas, huerfanos, sinIdLab, totalItems: items.length, totalLabs: labs.length };
+  return { filas, huerfanos, sinIdLab, totalItems: items.length, totalLabs: labs.length, labs, items };
 }
 
 export default function Diagnostico() {
@@ -72,6 +77,19 @@ export default function Diagnostico() {
   const { user, role, loading } = useRole();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [recalculo, setRecalculo] = useState(null); // null | 'trabajando' | { escritos } | { error }
+
+  const recalcular = async () => {
+    setRecalculo('trabajando');
+    try {
+      const activos = data.labs.filter((l) => l.activo !== false);
+      const { escritos } = await recalcularTodosLosResumenes(activos, data.items.filter((i) => i.activo !== false && i.idLab));
+      invalidateHomeCache();
+      setRecalculo({ escritos });
+    } catch (e) {
+      setRecalculo({ error: `${e.code || ''} ${e.message}`.trim() });
+    }
+  };
 
   useEffect(() => { if (!loading && !user) router.replace('/'); }, [loading, user]);
   useEffect(() => {
@@ -105,6 +123,22 @@ export default function Diagnostico() {
             {data.sinIdLab.length ? `${data.sinIdLab.length} registros no tienen laboratorio. ` : ''}
             {!sospechosos.length && !huerfanosList.length && !data.sinIdLab.length ? 'No se detectaron inconsistencias.' : ''}
           </Alert>
+
+          <Paper sx={{ p: 2, mb: 2 }}>
+            <Typography variant="subtitle1" gutterBottom>Resúmenes de la pantalla principal</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              Cada laboratorio guarda sus conteos y un índice de búsqueda para que la pantalla principal no lea todos los registros.
+              Se actualizan solos al editar; si algún conteo se ve mal, recalcúlalos aquí (usa los registros ya leídos: no gasta lecturas).
+            </Typography>
+            <Button variant="outlined" size="small" onClick={recalcular} disabled={recalculo === 'trabajando'}>
+              {recalculo === 'trabajando' ? 'Recalculando…' : 'Recalcular resúmenes'}
+            </Button>
+            {recalculo && recalculo !== 'trabajando' && (
+              recalculo.error
+                ? <Alert severity="error" sx={{ mt: 1 }}>No se pudieron guardar: {recalculo.error}</Alert>
+                : <Alert severity="success" sx={{ mt: 1 }}>{recalculo.escritos ? `Se actualizaron ${recalculo.escritos} laboratorio(s).` : 'Todos los resúmenes ya estaban al día.'}</Alert>
+            )}
+          </Paper>
 
           {huerfanosList.length > 0 && (
             <Paper sx={{ p: 2, mb: 2 }}>

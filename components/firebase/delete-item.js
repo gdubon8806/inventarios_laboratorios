@@ -3,6 +3,7 @@ import {
   writeBatch, serverTimestamp,
 } from 'firebase/firestore';
 import { ref, deleteObject } from 'firebase/storage';
+import { borrarMiniaturaDe } from './delete-blob';
 import { firestore, storage } from '../../firebaseConfig';
 import { auditFields, currentUserRef, opError, chunk } from './audit';
 
@@ -135,6 +136,7 @@ export async function deleteItemHard(itemId) {
       try {
         await deleteObject(ref(storage, `images/${data.imgname}`));
         imagenBorrada = true;
+        await borrarMiniaturaDe(`images/${data.imgname}`);
       } catch (error) {
         // Si el archivo ya no existe no debe impedir la eliminación
         if (!error || error.code !== 'storage/object-not-found') console.error('No se pudo borrar la imagen:', error);

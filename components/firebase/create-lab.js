@@ -7,7 +7,8 @@ import { emptyLabSummary } from '../../lib/inventory/lab-summary';
 // `ubicacion` es opcional (campo nuevo del plan V2). Los laboratorios NO llevan código de barras.
 // Devuelve el id del documento, o false si falló (los llamadores comprueban `=== false`).
 // `imgEnfoque` (opcional): zona de la foto que se ve en la tarjeta (la foto se guarda completa).
-export default async function createLab(name, description, imgurl, imgname, ubicacion = '', imgEnfoque = null) {
+// `imgThumbUrl` (opcional): miniatura de la foto para la tarjeta (PLAN_OPTIMIZACION_FIREBASE.md §5.4).
+export default async function createLab(name, description, imgurl, imgname, ubicacion = '', imgEnfoque = null, imgThumbUrl = null) {
     try {
         const laboratoriosRef = collection(firestore, 'laboratorios');
         const nuevoLaboratorio = {
@@ -16,6 +17,7 @@ export default async function createLab(name, description, imgurl, imgname, ubic
             imgurl: imgurl,
             imgname: imgname,
             imgEnfoque: imgurl ? imgEnfoque : null,
+            imgThumbUrl: imgurl ? imgThumbUrl : null,
             ubicacion: (ubicacion || '').trim(),
             activo: true,
             // Resumen vacío (PLAN_OPTIMIZACION_FIREBASE.md §5.1): así la pantalla principal no tiene que leer `items`.

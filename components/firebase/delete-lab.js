@@ -2,6 +2,7 @@ import {
   collection, doc, getDoc, getDocs, query, where, updateDoc, deleteDoc, deleteField, serverTimestamp,
 } from 'firebase/firestore';
 import { ref, deleteObject } from 'firebase/storage';
+import { borrarMiniaturaDe } from './delete-blob';
 import { firestore, storage } from '../../firebaseConfig';
 import { currentUserRef, opError } from './audit';
 import { imagenCompartida } from './delete-item';
@@ -69,6 +70,7 @@ export async function deleteLabHard(labId) {
       try {
         await deleteObject(ref(storage, `images/${data.imgname}`));
         imagenBorrada = true;
+        await borrarMiniaturaDe(`images/${data.imgname}`);
       } catch (error) {
         if (!error || error.code !== 'storage/object-not-found') console.error('No se pudo borrar la imagen:', error);
       }

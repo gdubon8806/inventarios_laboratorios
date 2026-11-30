@@ -70,7 +70,7 @@ function EditLabCard({ lab, open, close, setLaboratories }) {
             const ok = await deleteImage(`images/${imgname}`);
             if (!ok) { toast.error('No se pudo eliminar la imagen.'); return; }
         }
-        const newData = { imgurl: '', imgname: '', imgEnfoque: null };
+        const newData = { imgurl: '', imgname: '', imgEnfoque: null, imgThumbUrl: null };
         const success = await updateLab(lab.id, newData);
         if (!success) { toast.error('No se pudo actualizar el laboratorio.'); return; }
         setImgURL(''); setImgName(''); setImgFile(null); setImgEnfoque(null);
@@ -84,6 +84,7 @@ function EditLabCard({ lab, open, close, setLaboratories }) {
         try {
             let url = imgurl;
             let nombreImg = imgname;
+            let miniatura = lab.imgThumbUrl ?? null;
             if (imgFile != null) {
                 if (imgname) {
                     const ok = await deleteImage(`images/${imgname}`);
@@ -91,10 +92,10 @@ function EditLabCard({ lab, open, close, setLaboratories }) {
                 }
                 const res = await uploadImage(imgFile);
                 if (res[0] !== 1) { toast.error('No se pudo subir la imagen nueva.'); return; }
-                url = res[1]; nombreImg = res[2];
+                url = res[1]; nombreImg = res[2]; miniatura = res[3] ?? null;
                 setImgURL(url); setImgName(nombreImg); setImgFile(null);
             }
-            const newData = { name: name.trim(), description, ubicacion: ubicacion.trim(), imgurl: url, imgname: nombreImg, imgEnfoque: url ? imgEnfoque : null };
+            const newData = { name: name.trim(), description, ubicacion: ubicacion.trim(), imgurl: url, imgname: nombreImg, imgEnfoque: url ? imgEnfoque : null, imgThumbUrl: url ? miniatura : null };
             const success = await updateLab(lab.id, newData);
             if (success) {
                 setLaboratories((prev) => prev.map((l) => (l.id === lab.id ? { ...l, ...newData } : l)));

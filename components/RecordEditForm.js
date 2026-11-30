@@ -62,7 +62,7 @@ export default function RecordEditForm({ data, onSaved }) {
     const ok = await deleteImage(`images/${imgName}`);
     if (!ok) { toast.error('No se pudo eliminar la imagen.'); return; }
     try {
-      await updateItem(data.id, { imgurl: '', imgname: '', imgEnfoque: null });
+      await updateItem(data.id, { imgurl: '', imgname: '', imgEnfoque: null, imgThumbUrl: null });
       setImgURL(''); setImgName(''); setImgFile(null); setImgEnfoque(null);
       toast('Imagen eliminada.');
       onSaved?.();
@@ -84,6 +84,7 @@ export default function RecordEditForm({ data, onSaved }) {
     try {
       let imgurl = imgURL;
       let imgname = imgName;
+      let imgThumbUrl = data.imgThumbUrl ?? null;
       if (imgFile != null) {
         if (imgName) {
           const ok = await deleteImage(`images/${imgName}`);
@@ -91,12 +92,13 @@ export default function RecordEditForm({ data, onSaved }) {
         }
         const res = await uploadImage(imgFile);
         if (res[0] !== 1) { toast.error('No se pudo subir la imagen nueva.'); return; }
-        imgurl = res[1]; imgname = res[2];
+        imgurl = res[1]; imgname = res[2]; imgThumbUrl = res[3] ?? null;
         setImgURL(imgurl); setImgName(imgname); setImgFile(null);
       }
       const nuevo = {
         equipo: equipo.trim(), ubicacion, columnadelocalizacion: columna, observaciones, imgurl, imgname,
         imgEnfoque: imgurl ? imgEnfoque : null,
+        imgThumbUrl: imgurl ? imgThumbUrl : null,
         tieneVencimiento: tieneVenc, fechaVencimiento: venc.fecha ? Timestamp.fromDate(venc.fecha) : null,
       };
       if (corregir) { nuevo.tipo = tipo; nuevo.cantidad = cantidad; }

@@ -145,18 +145,43 @@ function runQuery(q) {
   return rows;
 }
 
-const delay = (v) => new Promise((r) => setTimeout(() => r(v), 60)); // latencia mínima para ver estados de carga
+let latencyMs = 60;
+const delay = (v) => (latencyMs > 0 ? new Promise((r) => setTimeout(() => r(v), latencyMs)) : Promise.resolve(v)); // latencia mínima para ver estados de carga
+
+// ---------- Medidor (como factura Firestore) ----------
+// Lecturas: 1 por documento devuelto y mínimo 1 por consulta aunque venga vacía; getDoc = 1;
+// getCountFromServer = 1 por cada 1000 entradas (mínimo 1). Escrituras: 1 por documento escrito o borrado.
+// En el navegador: window.__lecturas() muestra el total y el detalle; window.__lecturas.reset() lo pone en 0.
+const meter = { reads: 0, writes: 0, porRuta: {} };
+const coleccionDe = (path) => path.split('/').filter((_, i) => i % 2 === 0).join('/');
+function countRead(path, n) {
+  meter.reads += n;
+  const k = coleccionDe(path);
+  meter.porRuta[k] = (meter.porRuta[k] || 0) + n;
+}
+const countWrite = (n = 1) => { meter.writes += n; };
+export function __meter() { return { reads: meter.reads, writes: meter.writes, porRuta: { ...meter.porRuta } }; }
+export function __resetMeter() { meter.reads = 0; meter.writes = 0; meter.porRuta = {}; }
+export function __setLatency(ms) { latencyMs = ms; }
+export function __resetStore(entries) { store = new Map(entries ?? []); }
+if (typeof window !== 'undefined') {
+  window.__lecturas = () => __meter();
+  window.__lecturas.reset = __resetMeter;
+}
 
 export async function getDocs(q) {
   const docs = runQuery(q.type === 'collection' ? { path: q.path, constraints: [] } : q).map(([p, d]) => makeSnap(p, d));
+  countRead(q.path, Math.max(1, docs.length));
   return delay({ docs, size: docs.length, empty: docs.length === 0, forEach: (fn) => docs.forEach(fn) });
 }
 export async function getDoc(ref) {
   checkRead(ref.path);
+  countRead(ref.path, 1);
   return delay(makeSnap(ref.path, load().get(ref.path)));
 }
 export async function getCountFromServer(q) {
   const n = runQuery(q.type === 'collection' ? { path: q.path, constraints: [] } : q).length;
+  countRead(q.path, Math.max(1, Math.ceil(n / 1000)));
   return delay({ data: () => ({ count: n }) });
 }
 
@@ -212,12 +237,13 @@ function applyDelete(path) {
 export async function addDoc(coll, data) {
   const ref = doc(coll);
   applySet(ref.path, data);
+  countWrite();
   persist();
   return delay(ref);
 }
-export async function setDoc(ref, data, opts) { applySet(ref.path, data, opts); persist(); return delay(); }
-export async function updateDoc(ref, data) { applyUpdate(ref.path, data); persist(); return delay(); }
-export async function deleteDoc(ref) { applyDelete(ref.path); persist(); return delay(); }
+export async function setDoc(ref, data, opts) { applySet(ref.path, data, opts); countWrite(); persist(); return delay(); }
+export async function updateDoc(ref, data) { applyUpdate(ref.path, data); countWrite(); persist(); return delay(); }
+export async function deleteDoc(ref) { applyDelete(ref.path); countWrite(); persist(); return delay(); }
 
 // Aplica una lista de operaciones de forma atómica: si una falla se revierte por completo.
 function applyAtomic(ops) {
@@ -225,6 +251,7 @@ function applyAtomic(ops) {
   const backup = new Map([...s.entries()].map(([k, v]) => [k, clone(v)]));
   try {
     for (const op of ops) {
+      countWrite();
       if (op.kind === 'set') applySet(op.ref.path, op.data, op.opts);
       else if (op.kind === 'update') applyUpdate(op.ref.path, op.data);
       else applyDelete(op.ref.path);
@@ -248,7 +275,7 @@ export function writeBatch() {
 }
 export async function runTransaction(_db, fn) {
   const ops = [];
-  const tx = { ...opsApi(ops), get: async (ref) => makeSnap(ref.path, load().get(ref.path)) };
+  const tx = { ...opsApi(ops), get: async (ref) => { countRead(ref.path, 1); return makeSnap(ref.path, load().get(ref.path)); } };
   const result = await fn(tx);
   applyAtomic(ops);
   return delay(result);

@@ -27,6 +27,7 @@ module.exports = {
         'firebase/auth': demo('auth.js'),
         'firebase/storage': demo('storage.js'),
         'firebase/app': demo('app.js'),
+        'firebase/app-check': demo('app-check.js'),
       });
     }
     return config;

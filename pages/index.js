@@ -30,10 +30,12 @@ import { signOutSession } from '../authService';
 
 //Request data components
 import readLab from '../components/firebase/read-lab';
-import { readAllActiveItems, statusesFromItems } from '../components/firebase/read-lab-statuses';
-import readIncongruentesPorLab from '../components/firebase/read-incongruentes';
+import { readAllActiveItems } from '../components/firebase/read-lab-statuses';
+import { recalcularResumenLab, recalcularTodosLosResumenes } from '../components/firebase/lab-summary';
 import { readLabRecords } from '../components/firebase/generate-missing-codes';
-import { clearDirtyLabs, getHomeCache, setHomeCache, updateHomeCache } from '../lib/cache/home-cache';
+import { getHomeCache, setHomeCache, updateHomeCache } from '../lib/cache/home-cache';
+import { incongruentesFromLabs, loadHomeData, searchRecords, statusesFromLabs } from '../lib/home/load-home';
+import { computeLabSummary } from '../lib/inventory/lab-summary';
 import { isCodeLike, normalizeText } from '../lib/codes/normalize';
 import { matchRecord } from '../lib/inventory/stats';
 
@@ -72,52 +74,42 @@ function labMatches(lab, text) {
 export function HomePage({ user, role }) {
   const router = useRouter();
   const isAdmin = role === 'admin';
+  // Cada laboratorio trae su `resumen` (conteos + índice de búsqueda): la pantalla principal no lee `items`.
   const [laboratories, setLaboratories] = useState([]);
-  const [items, setItems] = useState([]); // todos los registros activos (conteos + búsqueda de texto global)
+  // Registros activos de todos los labs: SOLO si hubo que leerlos (respaldo sin resumen o búsqueda sin índice).
+  const [items, setItems] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('');
+  const [buscandoItems, setBuscandoItems] = useState(false);
 
   // Panel de búsqueda por código: laboratorio activo, estado (abierto/cerrado) y búsqueda disparada desde el buscador.
   const [selectedLabId, setSelectedLabId] = useState(null);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [incongruentes, setIncongruentes] = useState({});
   const [externalQuery, setExternalQuery] = useState(null);
 
-  const statuses = useMemo(() => statusesFromItems(items), [items]);
+  const statuses = useMemo(() => statusesFromLabs(laboratories), [laboratories]);
+  const incongruentes = useMemo(() => (isAdmin ? incongruentesFromLabs(laboratories) : {}), [laboratories, isAdmin]);
 
   const fetchLabs = async () => {
     try {
-      // Si ya se leyó hace poco en esta pestaña, se reutiliza y solo se releen los laboratorios que se tocaron.
+      // Si ya se leyó hace poco en esta pestaña, se reutiliza (0 lecturas). Los inventarios dejan su resumen nuevo al salir.
       const cached = getHomeCache({ isAdmin });
       if (cached) {
         setLaboratories(cached.labs);
         setItems(cached.items);
-        setIncongruentes(cached.incongruentes);
         setLoadError(null);
-        if (cached.dirtyLabs.length > 0) {
-          const frescos = await Promise.all(cached.dirtyLabs.map((id) => readLabRecords(id).then((r) => [id, r])));
-          const ids = new Set(cached.dirtyLabs);
-          const items = [...cached.items.filter((i) => !ids.has(i.idLab)), ...frescos.flatMap(([, r]) => r)];
-          const inc = isAdmin ? await readIncongruentesPorLab() : cached.incongruentes;
-          setItems(items);
-          setIncongruentes(inc);
-          updateHomeCache({ items, incongruentes: inc });
-          clearDirtyLabs(cached.dirtyLabs);
-        }
         return;
       }
-      // Lectura completa: trae los registros de todos los labs (conteos y búsqueda); no se relee en cada render.
-      const [labs, all, labIncongruentes] = await Promise.all([
-        readLab(),
-        readAllActiveItems(),
-        isAdmin ? readIncongruentesPorLab() : Promise.resolve({}),
-      ]);
-      setLaboratories(labs);
-      setItems(all.items);
-      setLoadError(all.error);
-      setIncongruentes(labIncongruentes);
-      if (!all.error) setHomeCache({ isAdmin, labs, items: all.items, incongruentes: labIncongruentes });
+      // Normal: solo `laboratorios` (~1 lectura por laboratorio). Ver lib/home/load-home.js.
+      const res = await loadHomeData({
+        isAdmin,
+        deps: { readLab, readAllActiveItems, recalcularTodos: recalcularTodosLosResumenes },
+      });
+      setLaboratories(res.labs);
+      setItems(res.items);
+      setLoadError(res.error);
+      if (!res.error) setHomeCache({ isAdmin, labs: res.labs, items: res.items });
     } catch (error) {
       console.error('Error al extraer los laboratorios de la db.', error)
       setLoadError(error?.message ?? 'Error desconocido');
@@ -126,16 +118,21 @@ export function HomePage({ user, role }) {
     }
   };
 
-  // Recarga los registros de UN laboratorio (tras generar códigos o marcar etiquetas como impresas).
+  // Recalcula UN laboratorio (tras generar códigos o marcar etiquetas como impresas): lee sus registros y guarda su resumen.
   const reloadLabStatus = useCallback(async (labId) => {
     try {
-      const fresh = await readLabRecords(labId);
-      setItems((prev) => [...prev.filter((i) => i.idLab !== labId), ...fresh]);
-      if (isAdmin) setIncongruentes(await readIncongruentesPorLab());
+      const lab = laboratories.find((l) => l.id === labId);
+      let records;
+      let resumen = null;
+      if (isAdmin) ({ resumen, records } = await recalcularResumenLab(labId, lab?.resumen));
+      else records = await readLabRecords(labId); // el invitado no escribe
+      resumen = resumen ?? computeLabSummary(records); // invitado o error al guardar: se muestra igual
+      setLaboratories((prev) => prev.map((l) => (l.id === labId ? { ...l, resumen } : l)));
+      setItems((prev) => (Array.isArray(prev) ? [...prev.filter((i) => i.idLab !== labId), ...records] : prev));
     } catch (error) {
       console.error('No se pudo actualizar el estado del laboratorio:', error);
     }
-  }, [isAdmin]);
+  }, [isAdmin, laboratories]);
 
   useEffect(() => {
     fetchLabs();
@@ -143,8 +140,8 @@ export function HomePage({ user, role }) {
 
   // Los cambios hechos en esta pantalla (crear/editar laboratorio, generar códigos…) se guardan en la caché.
   useEffect(() => {
-    if (!loading && !loadError) updateHomeCache({ labs: laboratories, items, incongruentes });
-  }, [loading, loadError, laboratories, items, incongruentes]);
+    if (!loading && !loadError) updateHomeCache({ labs: laboratories, items });
+  }, [loading, loadError, laboratories, items]);
 
   // Si el texto del buscador parece un código, se busca como código (Enter) y no por nombre.
   const codeLike = isCodeLike(filter);
@@ -158,18 +155,36 @@ export function HomePage({ user, role }) {
 
   const filteredLabs = useMemo(() => laboratories.filter((lab) => labMatches(lab, textFilter)), [laboratories, textFilter]);
 
+  // Dónde buscar por texto: el índice de cada laboratorio (0 lecturas) o los registros ya leídos.
+  // null = algún laboratorio no tiene índice: se leen los registros SOLO cuando se busca (una vez por pestaña).
+  const registrosBusqueda = useMemo(() => searchRecords(laboratories, items), [laboratories, items]);
+  const necesitaLeerItems = !loading && !loadError && textFilter.length >= 2 && registrosBusqueda === null;
+
+  useEffect(() => {
+    if (!necesitaLeerItems || buscandoItems) return;
+    let cancel = false;
+    setBuscandoItems(true);
+    readAllActiveItems().then((all) => {
+      if (cancel) return;
+      if (all.error) setLoadError(all.error);
+      else { setItems(all.items); updateHomeCache({ items: all.items }); }
+    }).finally(() => { if (!cancel) setBuscandoItems(false); });
+    return () => { cancel = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [necesitaLeerItems]);
+
   // Artículos de TODOS los laboratorios que coinciden con el texto (nombre, marca, modelo, tipo, ubicación, columna...).
   const itemResults = useMemo(() => {
-    if (!textFilter) return [];
+    if (!textFilter || !registrosBusqueda) return [];
     const labName = Object.fromEntries(laboratories.map((l) => [l.id, l.name]));
     const out = [];
-    for (const it of items) {
+    for (const it of registrosBusqueda) {
       if (!labName[it.idLab]) continue; // registro de un laboratorio que no existe o está en la papelera
       const hit = matchRecord(it, textFilter, normalizeText);
       if (hit) out.push({ it, hit, lab: labName[it.idLab] });
     }
     return out;
-  }, [items, laboratories, textFilter]);
+  }, [registrosBusqueda, laboratories, textFilter]);
 
   let laboratoryCards;
   if (loading) {
@@ -242,7 +257,9 @@ export function HomePage({ user, role }) {
             <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
               Artículos encontrados ({itemResults.length}{itemResults.length > MAX_RESULTADOS ? `, se muestran ${MAX_RESULTADOS}` : ''})
             </Typography>
-            {itemResults.length === 0 ? (
+            {registrosBusqueda === null ? (
+              <Typography variant="body2" color="text.secondary">{textFilter.length < 2 ? 'Escribe al menos 2 letras para buscar artículos.' : 'Buscando…'}</Typography>
+            ) : itemResults.length === 0 ? (
               <Typography variant="body2" color="text.secondary">Ningún artículo coincide con «{textFilter}».</Typography>
             ) : (
               <div style={{ display: 'grid', gap: 6, gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))' }}>

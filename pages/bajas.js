@@ -36,6 +36,7 @@ import { readAllLabs, readLabsInactivos } from '../components/firebase/read-lab'
 import { restoreItem, deleteItemHard } from '../components/firebase/delete-item';
 import { restoreLab, deleteLabHard } from '../components/firebase/delete-lab';
 import { planTrash, emptyTrash } from '../components/firebase/trash';
+import { recalcularResumenLab } from '../components/firebase/lab-summary';
 import { downloadTrashBackup } from '../lib/backup/trashBackup';
 
 function fechaTexto(f) {
@@ -129,6 +130,7 @@ function PapeleraPage() {
     try {
       await restoreItem(it.id);
       toast('Artículo restaurado.');
+      recalcularResumenLab(it.idLab).catch((e) => console.warn('Resumen', it.idLab, e)); // vuelve a contar en su laboratorio
       recargar();
     } catch (e) {
       toast.error(e.code === 'LAB_INACTIVO'
@@ -141,6 +143,7 @@ function PapeleraPage() {
     try {
       await restoreLab(lab.id);
       toast('Laboratorio restaurado.');
+      recalcularResumenLab(lab.id).catch((e) => console.warn('Resumen', lab.id, e));
       recargar();
     } catch (e) {
       toast.error(e.message);

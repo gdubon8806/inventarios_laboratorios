@@ -39,6 +39,7 @@ import readLab from '../components/firebase/read-lab';
 import { downloadBackup, exportAllToXLSX, exportLabsToXLSX } from '../components/exportData/export';
 import { loadSnapshot } from '../components/exportData/snapshot';
 import { invalidateHomeCache } from '../lib/cache/home-cache';
+import { recalcularResumenLab } from '../components/firebase/lab-summary';
 import { readWorkbookBuffer, parseWorkbook } from '../lib/import/parse';
 import { confirmationsSatisfied, validateImport } from '../lib/import/validate';
 import { applyImport, createFirestoreDeps, newImportId } from '../lib/import/apply';
@@ -184,7 +185,9 @@ function Importer({ user }) {
       });
       setResult(res);
       setStage('hecho');
-      invalidateHomeCache(); // la pantalla principal relee todo en la próxima visita
+      // Resumen de los laboratorios del archivo (§5.1): se relee solo cada uno de esos laboratorios.
+      await Promise.all(labIdsDe(parsed).map((id) => recalcularResumenLab(id).catch((e) => console.warn('Resumen', id, e))));
+      invalidateHomeCache(); // la pantalla principal relee los laboratorios en la próxima visita
     } catch (err) {
       console.error(err);
       setError(err.message || String(err));

@@ -13,7 +13,9 @@ const uploadImage = async (file) => {
   try {
     const uniqueFileName = generateUniqueFileName(file);
     const storageRef = ref(storage, `images/${uniqueFileName}`);
-    await uploadBytes(storageRef, file);
+    // Caché del navegador de 1 año (PLAN_OPTIMIZACION_FIREBASE.md §5.4): el nombre es único (lleva la hora), así que una
+    // foto nueva nunca reutiliza la URL de otra y el navegador no vuelve a descargar la misma foto en cada visita.
+    await uploadBytes(storageRef, file, { cacheControl: 'public,max-age=31536000,immutable' });
     const imageUrl = await getDownloadURL(storageRef);
     return [1, imageUrl, uniqueFileName];
   } catch (error) {

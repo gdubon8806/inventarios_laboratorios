@@ -1,6 +1,7 @@
-import { collection, addDoc } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { firestore } from '../../firebaseConfig'; // Aquí importa la instancia de Firestore desde tu archivo de configuración de Firebase
 import { auditFields } from './audit';
+import { emptyLabSummary } from '../../lib/inventory/lab-summary';
 
 // Función para agregar un nuevo laboratorio a Firestore.
 // `ubicacion` es opcional (campo nuevo del plan V2). Los laboratorios NO llevan código de barras.
@@ -17,6 +18,8 @@ export default async function createLab(name, description, imgurl, imgname, ubic
             imgEnfoque: imgurl ? imgEnfoque : null,
             ubicacion: (ubicacion || '').trim(),
             activo: true,
+            // Resumen vacío (PLAN_OPTIMIZACION_FIREBASE.md §5.1): así la pantalla principal no tiene que leer `items`.
+            resumen: { ...emptyLabSummary(), actualizado: serverTimestamp() },
             ...auditFields(),
         };
         const response = await addDoc(laboratoriosRef, nuevoLaboratorio);

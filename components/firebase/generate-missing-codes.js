@@ -3,9 +3,9 @@
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { firestore, commitWrites, runGenerationBatch, currentUser } from './codes-shared';
 import {
-  planGeneration, splitJobsIntoBatches, validationFlagUpdates, needsGeneration,
+  planGeneration, splitJobsIntoBatches, validationFlagUpdates,
 } from '../../lib/codes/planning';
-import { validateRecordData } from '../../lib/codes/thresholds';
+import { computeLabCodeStatus } from '../../lib/codes/status';
 
 /** Lee los registros ACTIVOS de un lab (filtro en cliente `activo !== false`, ver plan §5). */
 export async function readLabRecords(labId) {
@@ -13,25 +13,8 @@ export async function readLabRecords(labId) {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => r.activo !== false);
 }
 
-/**
- * Conteos para la tarjeta del lab y el botón.
- * -> { total, sinCodigo, pendienteImprimir, impreso, incongruentes, porValidar }
- * (una sola lectura de los registros del lab; para muchas tarjetas en la home considerar cachear)
- */
-export function computeLabCodeStatus(records) {
-  const s = { total: 0, sinCodigo: 0, pendienteImprimir: 0, impreso: 0, incongruentes: 0, porValidar: 0 };
-  for (const r of records) {
-    if (r.activo === false) continue;
-    s.total += 1;
-    if (!validateRecordData(r).ok) { s.incongruentes += 1; continue; }
-    if (needsGeneration(r)) {
-      s.sinCodigo += 1;
-      if (r.pendienteValidar) s.porValidar += 1;
-    } else if (r.estadoCodigo === 'pendienteImprimir') s.pendienteImprimir += 1;
-    else if (r.estadoCodigo === 'impreso') s.impreso += 1;
-  }
-  return s;
-}
+// Conteos para la tarjeta del lab y el botón (función pura, vive en lib/codes/status.js).
+export { computeLabCodeStatus };
 
 export async function getLabCodeStatus(labId) {
   return computeLabCodeStatus(await readLabRecords(labId));

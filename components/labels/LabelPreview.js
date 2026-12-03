@@ -37,12 +37,26 @@ export default function LabelPreview({ label, size, border = true, layoutOpts })
           border: border ? '1px solid #999' : 'none',
         }}
       >
-        <div style={{ ...line, fontSize: `${lay.fonts.labMm}mm`, color: '#000' }}>{label.lab}</div>
-        <div style={{ ...line, fontSize: `${lay.fonts.nameMm}mm`, fontWeight: 600 }}>{label.nombre}</div>
-        <div style={{ display: 'flex', justifyContent: 'center', flex: '1 1 auto', alignItems: 'center' }}>
+        {/* Igual que buildLabelsHtml: laboratorio + nombre centrados arriba; barras de alto fijo; código abajo */}
+        <div style={{ flex: '1 1 auto', minHeight: 0, width: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+          <div
+            style={{
+              ...line, fontSize: `${lay.fonts.labMm}mm`, color: '#000', marginBottom: `${+(2 * lay.gapMm).toFixed(2)}mm`,
+              // con espacio libre el laboratorio usa hasta 2 líneas
+              ...(lay.labLines > 1 && {
+                whiteSpace: 'normal',
+                display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: lay.labLines,
+              }),
+            }}
+          >
+            {label.lab}
+          </div>
+          <div style={{ ...line, fontSize: `${lay.fonts.nameMm}mm`, fontWeight: 600, marginBottom: `${lay.gapMm}mm` }}>{label.nombre}</div>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'center', flex: '0 0 auto', alignItems: 'center' }}>
           <svg ref={svgRef} style={{ display: 'block' }} />
         </div>
-        <div style={{ ...line, fontSize: `${lay.fonts.codeMm}mm`, fontWeight: 700, letterSpacing: '0.15mm' }}>{label.codigo}</div>
+        <div style={{ ...line, fontSize: `${lay.fonts.codeMm}mm`, fontWeight: 700, letterSpacing: '0.15mm', marginTop: `${lay.gapMm}mm` }}>{label.codigo}</div>
       </div>
       {!lay.fits && (
         <p style={{ color: '#b71c1c', fontSize: 12, margin: '4px 0 0' }}>⚠ {lay.problems.join(' ')}</p>

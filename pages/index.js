@@ -11,6 +11,7 @@ import LaboratoryCard from '../components/laboratoryCard';
 import AddLabCard from '../components/addLabCard';
 import SidePanel from '../components/SidePanel';
 import AppHeader from '../components/layout/AppHeader';
+import RequisasMenu from '../components/requisas/RequisasMenu';
 import LoadingScreen from '../components/ui/LoadingScreen';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -219,9 +220,10 @@ export function HomePage({ user, role }) {
 
       {/* Encabezado fijo con los botones arriba, ordenados como un panel superior */}
       <AppHeader onLogout={signOutSession} showLabels={!isAdmin}>
+        {isAdmin && <AddLabCard setLaboratories={setLaboratories} />}
+        <RequisasMenu labs={laboratories} isAdmin={isAdmin} uid={user.uid} />
         {isAdmin && (
           <>
-            <AddLabCard setLaboratories={setLaboratories} />
             <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={() => exportAllToXLSX()}>Exportar todo</Button>
             <Button size="small" variant="outlined" component={Link} href="/importar" startIcon={<UploadFileIcon />}>Importar Excel</Button>
             <Button size="small" variant="outlined" component={Link} href="/bajas" startIcon={<DeleteSweepIcon />}>Papelera</Button>

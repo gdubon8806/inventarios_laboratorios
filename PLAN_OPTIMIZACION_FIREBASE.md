@@ -160,7 +160,7 @@ una consulta por registro. Mismo resultado exacto (verificado); 461 → 285 lect
   escrituras desde que cargó la página (`window.__lecturas.reset()` para empezar de 0).
 - Para probar con ~1 600 registros en el navegador: `node --no-warnings --import ./scripts/medir-lecturas/register.mjs
   scripts/medir-lecturas/exportar-datos-demo.mjs datos.json` y guardar el contenido en `localStorage`
-  (`inventarios-demo-db-v3`).
+  (`inventarios-demo-db-v6`).
 
 ## 9. Reglas para quien implemente
 

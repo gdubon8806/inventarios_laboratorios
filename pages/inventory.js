@@ -28,6 +28,7 @@ import exportToXLSX from '../components/exportData/export';
 import { normalizeText } from '../lib/codes/normalize';
 import { filterRecords, groupOpenReports } from '../lib/inventory/stats';
 import { patchLabInHomeCache } from '../lib/cache/home-cache';
+import { actualizarItemsLab } from '../lib/cache/lab-items-cache';
 
 export default function Index() {
     const router = useRouter();
@@ -99,7 +100,9 @@ export function InventoryPage({ role, user }) {
         // Al salir del laboratorio, la pantalla principal recibe su resumen y registros nuevos: no relee nada.
         return () => {
             const u = ultimo.current;
-            if (u.labId === id) patchLabInHomeCache(id, { resumen: u.resumen, records: u.records });
+            if (u.labId !== id) return;
+            patchLabInHomeCache(id, { resumen: u.resumen, records: u.records });
+            actualizarItemsLab(id, u.records); // «Crear requisa» muestra las cantidades recién leídas
         };
     }, [id]);
 

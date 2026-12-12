@@ -9,7 +9,7 @@ import { busy } from '../ui/GlobalBusy';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-function download(buf, fileName) {
+export function download(buf, fileName) {
   const blob = new Blob([buf], { type: XLSX_MIME });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -21,7 +21,7 @@ function download(buf, fileName) {
   URL.revokeObjectURL(url);
 }
 
-function stamp(d = new Date()) {
+export function stamp(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
 }

@@ -40,5 +40,8 @@ yarn-error.log*
 # Modo demo
 .next-demo/
 
+# Emulador de Firebase
+firestore-debug.log
+
 # Memoria local de Engram
 .engram/

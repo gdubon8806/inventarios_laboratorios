@@ -1,6 +1,8 @@
 // MODO DEMO: datos ficticios que imitan la estructura real de Firestore (laboratorios, items, unidades,
 // codigos, counters, reportes, itemComentarios). No contiene datos reales.
 import { formatCode, unitId } from '../lib/codes/prefixes';
+import { diaDe, fechaDesde } from '../lib/requisas/fechas';
+import { idsDeLabs, itemPedible } from '../lib/requisas/validar';
 
 const svg = (label, bg, fg = '#fff') => `data:image/svg+xml;utf8,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280"><rect width="100%" height="100%" fill="${bg}"/>` +
@@ -79,6 +81,20 @@ const REPORTS = [
   { key: 'pc', unit: 12, comentario: 'La computadora se reinicia sola cuando se abre más de un programa.', estado: 'abierto', dias: 9 },
   { key: 'balanza', unit: 2, comentario: 'La lectura no se estabiliza, parece descalibrada.', estado: 'resuelto', dias: 30, solucion: 'Se recalibró con pesas patrón.', nuevoEstado: 'bueno' },
   { key: 'microscopio', unit: null, comentario: 'Varios microscopios tienen los lentes sucios.', estado: 'abierto', dias: 3 },
+];
+
+// items: [número del ítem en ITEMS (desde 1), cantidad, laboratorio (si no es `lab`)]; dia / creada: días desde hoy / hace cuántos días
+const REQUISAS = [
+  { docente: 'María Fernanda López', lab: 'lab-electronica', dia: 3, hora: '08:00', creada: 0.1, estado: 'Pendiente', items: [[1, 3], [3, 2], [5, 4]], nota: 'Práctica de filtros RC, sección 2.' },
+  { docente: 'Carlos Núñez', lab: 'lab-quimica', dia: 2, hora: '13:30', creada: 0.5, estado: 'Pendiente', items: [[1, 1], [4, 10], [1, 2, 'lab-biologia'], [3, 1, 'lab-fisica']], nota: 'Ítems de tres laboratorios.' },
+  { docente: 'Ana Pérez', lab: 'lab-biologia', dia: 0, hora: '09:00', creada: 3, estado: 'Entregado', items: [[1, 6]] },
+  { docente: 'Carlos Núñez', lab: 'lab-fisica', dia: -5, hora: '10:00', creada: 8, estado: 'Devuelto', items: [[2, 5], [1, 1]], obs: 'Falta un cronómetro; el docente lo entrega mañana.' },
+  { docente: 'José Mejía', lab: 'lab-mecanica', dia: -3, hora: '07:00', creada: 6, estado: 'Rechazado', items: [[1, 1]], motivo: 'El taller está reservado ese día.' },
+  { docente: 'Ana Pérez', lab: 'lab-computo', dia: -60, hora: '15:00', creada: 65, estado: 'Cancelado', items: [[4, 1]] },
+  // Se cruza con la de María Fernanda (piden 3 + 6 osciloscopios y hay 8)
+  { docente: 'Luis Rivera', lab: 'lab-electronica', dia: 3, hora: '09:00', creada: 0.05, estado: 'Pendiente', items: [[1, 6], [2, 2]] },
+  // Atrasada: se entregó hace más de un mes y no se ha devuelto
+  { docente: 'Sofía Castro', lab: 'lab-computo', dia: -40, hora: '08:00', creada: 43, estado: 'Entregado', items: [[4, 1]] },
 ];
 
 export function buildSeed(Timestamp) {
@@ -190,6 +206,31 @@ export function buildSeed(Timestamp) {
   // Comentarios internos (solo admin)
   if (keyed.pc) put('itemComentarios/c1', { idItem: keyed.pc.id, title: 'Actualización de Windows', description: 'Pendiente actualizar a la última versión antes del próximo semestre.', time: ts(6) });
   if (keyed.osciloscopio) put('itemComentarios/c2', { idItem: keyed.osciloscopio.id, title: 'Garantía', description: 'Garantía vigente hasta junio, contactar al proveedor.', time: ts(14) });
+
+  // Requisas en cada estado
+  REQUISAS.forEach((r, i) => {
+    const inicio = fechaDesde(diaDe(new Date(Date.now() + r.dia * day)), r.hora);
+    const items = r.items.map(([n, pedida, otroLab]) => {
+      const idLab = otroLab ?? r.lab;
+      const idItem = `it-${idLab.replace('lab-', '')}-${n}`;
+      const { id, nombre, marca, modelo, imagen, disponible } = itemPedible({ id: idItem, ...out.find(([p]) => p === `items/${idItem}`)[1] });
+      return { id, idLab, nombre, marca, modelo, imagen, disponible, cantidad: pedida };
+    });
+    const cambio = (dias) => ({ fecha: ts(dias), por: adminRef });
+    put(`requisas/demo${i + 1}${r.lab.slice(4, 6)}`, {
+      docente: r.docente, labs: idsDeLabs(items).map((id) => ({ id, nombre: LABS.find((l) => l.id === id).name })), nota: r.nota ?? '', items, estado: r.estado,
+      inicio: Timestamp.fromDate(inicio), fin: Timestamp.fromMillis(inicio.getTime() + 2 * 3600000),
+      creadaEn: ts(r.creada), creadaPor: { uid: 'demo-guest', email: 'invitado@demo.local' },
+      cambios: {
+        ...(r.estado === 'Entregado' || r.estado === 'Devuelto' ? { Entregado: cambio(r.creada - 2) } : {}),
+        ...(r.estado !== 'Pendiente' && r.estado !== 'Entregado' ? { [r.estado]: cambio(r.creada - 3) } : {}),
+      },
+      ...(r.motivo ? { motivo: r.motivo } : {}),
+      ...(r.estado === 'Devuelto'
+        ? { devolucion: { cantidades: Object.fromEntries(items.map((it, n) => [it.id, n === 0 ? it.cantidad - 1 : it.cantidad])), observaciones: r.obs } }
+        : {}),
+    });
+  });
 
   for (const [p, next] of Object.entries(counters)) put(`counters/${p}`, { next: next + 1 });
   return out;

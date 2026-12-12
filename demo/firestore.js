@@ -1,10 +1,12 @@
 // MODO DEMO: sustituto en memoria de `firebase/firestore` (solo se usa con NEXT_PUBLIC_DEMO=1, ver next.config.js).
 // Implementa la parte de la API que usa la app. Los datos viven en el navegador (localStorage) y se pueden
-// restablecer con `window.__demoReset()`. Simula la regla principal de seguridad: un invitado solo puede crear reportes.
-import { currentDemoRole } from './auth';
+// restablecer con `window.__demoReset()`. Simula las reglas principales de seguridad: un invitado solo puede crear reportes y
+// requisas (que no puede leer), y las requisas solo cambian de estado en el orden permitido.
+import { auth, currentDemoRole } from './auth';
 import { buildSeed } from './seed';
+import { puedePasar } from '../lib/requisas/estados';
 
-const STORAGE_KEY = 'inventarios-demo-db-v3';
+const STORAGE_KEY = 'inventarios-demo-db-v6';
 
 // ---------- Tipos especiales ----------
 export class Timestamp {
@@ -170,6 +172,7 @@ if (typeof window !== 'undefined') {
 }
 
 export async function getDocs(q) {
+  checkRead(q.path);
   const docs = runQuery(q.type === 'collection' ? { path: q.path, constraints: [] } : q).map(([p, d]) => makeSnap(p, d));
   countRead(q.path, Math.max(1, docs.length));
   return delay({ docs, size: docs.length, empty: docs.length === 0, forEach: (fn) => docs.forEach(fn) });
@@ -190,9 +193,27 @@ function permError(msg = 'Missing or insufficient permissions.') {
   const e = new Error(msg); e.code = 'permission-denied'; return e;
 }
 function checkRead(path) {
-  if (/^reportes\/[^/]+\/privado\//.test(path) && currentDemoRole() !== 'admin') throw permError();
+  if (/^(reportes\/[^/]+\/privado\/|requisas(\/|$))/.test(path) && currentDemoRole() !== 'admin') throw permError();
 }
+// Versión resumida de las reglas de `requisas` (las completas están en firestore.rules y se prueban en el emulador)
+function checkRequisa(kind, nuevo, antes) {
+  if (kind === 'create') {
+    const ok = auth.currentUser && nuevo.estado === 'Pendiente' && nuevo.items?.length >= 1
+      && nuevo.labs?.length >= 1 && nuevo.labs.length <= 10 && nuevo.labs.every((l) => load().get(`laboratorios/${l.id}`)?.name === l.nombre)
+      && nuevo.inicio.toMillis() >= Date.now() + 24 * 3600 * 1000 && nuevo.fin.toMillis() > nuevo.inicio.toMillis();
+    if (!ok) throw permError();
+    return;
+  }
+  const fijos = ['docente', 'labs', 'inicio', 'fin', 'nota', 'items', 'creadaEn', 'creadaPor'];
+  const ok = kind === 'update' && currentDemoRole() === 'admin' && puedePasar(antes.estado, nuevo.estado)
+    && fijos.every((k) => serialize(nuevo[k]) === serialize(antes[k]))
+    && (nuevo.estado === 'Devuelto') === ('devolucion' in nuevo);
+  if (!ok) throw permError();
+}
+const esRequisa = (path) => /^requisas\/[^/]+$/.test(path);
 function checkWrite(path, kind) {
+  if (esRequisa(path) && kind !== 'delete') return; // se revisa en checkRequisa, con los datos ya resueltos
+  if (esRequisa(path)) throw permError(); // nadie borra requisas
   if (currentDemoRole() === 'admin') return;
   if (kind === 'create' && /^reportes\/[^/]+$/.test(path)) return; // el invitado solo puede crear reportes
   throw permError();
@@ -218,6 +239,7 @@ function applySet(path, data, opts) {
   } else {
     const o = {};
     for (const [k, v] of Object.entries(resolved)) if (v !== DELETE_FIELD) o[k] = v;
+    if (esRequisa(path)) checkRequisa(kind, o, s.get(path));
     s.set(path, o);
   }
 }
@@ -227,6 +249,7 @@ function applyUpdate(path, data) {
   checkWrite(path, 'update');
   const cur = clone(s.get(path));
   for (const [k, v] of Object.entries(resolveValue(data))) setAtPath(cur, k, v);
+  if (esRequisa(path)) checkRequisa('update', cur, s.get(path));
   s.set(path, cur);
 }
 function applyDelete(path) {

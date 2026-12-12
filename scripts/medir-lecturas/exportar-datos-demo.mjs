@@ -1,5 +1,5 @@
 // Escribe los datos sintéticos del tamaño de producción en el formato que guarda el modo demo en localStorage
-// (clave `inventarios-demo-db-v3`), para probar la app completa en el navegador con ~1 600 registros.
+// (clave `inventarios-demo-db-v6`), para probar la app completa en el navegador con ~1 600 registros.
 //   node --no-warnings --import ./scripts/medir-lecturas/register.mjs scripts/medir-lecturas/exportar-datos-demo.mjs salida.json
 import { writeFileSync } from 'node:fs';
 import { Timestamp } from '../../demo/firestore.js';

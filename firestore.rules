@@ -109,6 +109,98 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+    // ---- Requisas (PLAN_REQUISAS.md) -----------------------------------------
+    // Cualquier sesión puede CREAR; solo el admin lee y cambia el estado. Nadie borra.
+    // El invitado no puede leer ninguna, tampoco la que acaba de crear.
+    // Límite conocido: las reglas no pueden recorrer la lista `items`, así que la cantidad pedida frente a la
+    // disponible se valida en la app (lib/requisas/validar.js). Crear una requisa no toca el inventario.
+    match /requisas/{requisaId} {
+      allow read: if isAdmin();
+      allow create: if signedIn() && requisaNuevaValida(request.resource.data);
+      allow update: if isAdmin() && cambioDeEstadoValido(resource.data, request.resource.data);
+      allow delete: if false;
+    }
+
+    function textoEntre(v, min, max) {
+      return v is string && v.size() >= min && v.size() <= max;
+    }
+
+    // Día en Honduras (UTC-6, sin horario de verano)
+    function diaHonduras(t) {
+      return (t - duration.value(6, 'h')).date();
+    }
+
+    function requisaNuevaValida(d) {
+      let campos = ['docente', 'labs', 'inicio', 'fin', 'nota', 'items', 'estado', 'creadaEn', 'creadaPor', 'cambios'];
+      return d.keys().hasOnly(campos) && d.keys().hasAll(campos)
+        && textoEntre(d.docente, 3, 100)
+        && textoEntre(d.nota, 0, 500)
+        && d.items is list && d.items.size() >= 1 && d.items.size() <= 50
+        && d.estado == 'Pendiente'
+        && d.cambios is map && d.cambios.size() == 0
+        && d.creadaEn == request.time
+        && d.creadaPor.keys().hasOnly(['uid', 'email'])
+        && d.creadaPor.uid == request.auth.uid
+        && d.creadaPor.email == request.auth.token.email
+        && horarioValido(d.inicio, d.fin)
+        && laboratoriosValidos(d.labs);
+    }
+
+    // Al menos 24 horas de anticipación según la hora del SERVIDOR, y uso dentro de un mismo día
+    function horarioValido(inicio, fin) {
+      return inicio is timestamp && fin is timestamp
+        && inicio >= request.time + duration.value(24, 'h')
+        && fin > inicio
+        && diaHonduras(inicio) == diaHonduras(fin);
+    }
+
+    // Entre 1 y 10 laboratorios (el máximo de documentos que las reglas pueden consultar en una escritura).
+    // Las reglas no tienen bucles: se revisa cada posición por separado.
+    function laboratoriosValidos(labs) {
+      return labs is list && labs.size() >= 1 && labs.size() <= 10
+        && laboratorioValido(labs, 0) && laboratorioValido(labs, 1) && laboratorioValido(labs, 2)
+        && laboratorioValido(labs, 3) && laboratorioValido(labs, 4) && laboratorioValido(labs, 5)
+        && laboratorioValido(labs, 6) && laboratorioValido(labs, 7) && laboratorioValido(labs, 8)
+        && laboratorioValido(labs, 9);
+    }
+
+    function laboratorioValido(labs, i) {
+      return labs.size() <= i
+        || (labs[i].keys().hasOnly(['id', 'nombre']) && laboratorioActivo(labs[i].id, labs[i].nombre));
+    }
+
+    function laboratorioActivo(id, nombre) {
+      let lab = get(/databases/$(database)/documents/laboratorios/$(id)).data;
+      return !enPapelera(lab) && lab.name == nombre;
+    }
+
+    // Mismas transiciones que lib/requisas/estados.js
+    function transicionPermitida(desde, hacia) {
+      return (desde == 'Pendiente' && hacia in ['Entregado', 'Rechazado', 'Cancelado'])
+        || (desde == 'Entregado' && hacia == 'Devuelto');
+    }
+
+    // Lo pedido (docente, horario, ítems...) no se puede modificar: solo avanzar el estado, con la fecha del servidor
+    function cambioDeEstadoValido(antes, nuevo) {
+      let cambio = nuevo.cambios[nuevo.estado];
+      return nuevo.diff(antes).affectedKeys().hasOnly(['estado', 'cambios', 'motivo', 'devolucion'])
+        && transicionPermitida(antes.estado, nuevo.estado)
+        && nuevo.cambios.diff(antes.cambios).affectedKeys().hasOnly([nuevo.estado])
+        && cambio.keys().hasOnly(['fecha', 'por'])
+        && cambio.fecha == request.time
+        && cambio.por.uid == request.auth.uid
+        && (!('motivo' in nuevo)
+            || (nuevo.estado in ['Rechazado', 'Cancelado'] && textoEntre(nuevo.motivo, 1, 500)))
+        && ('devolucion' in nuevo) == (nuevo.estado == 'Devuelto')
+        && (!('devolucion' in nuevo) || devolucionValida(nuevo.devolucion, antes.items));
+    }
+
+    function devolucionValida(dev, items) {
+      return dev.keys().hasOnly(['cantidades', 'observaciones'])
+        && dev.cantidades is map && dev.cantidades.size() == items.size()
+        && textoEntre(dev.observaciones, 0, 1000);
+    }
+
     // Todo lo demás, denegado
     match /{document=**} {
       allow read, write: if false;
